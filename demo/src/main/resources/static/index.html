@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RideShare Pro</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; display: flex; justify-content: center; padding: 20px; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); width: 450px; }
+        h2 { text-align: center; color: #1a73e8; margin-bottom: 20px; }
+        input, select, button { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; }
+        button { background: #1a73e8; color: white; cursor: pointer; font-weight: 600; border: none; transition: background 0.2s; }
+        button:hover { background: #1557b0; }
+        button.secondary { background: #6c757d; }
+        button.action-btn { background: #28a745; margin-top: 5px; }
+        .hidden { display: none; }
+        .ride-card { background: #f8f9fa; border-left: 5px solid #1a73e8; padding: 15px; margin-bottom: 15px; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .status-badge { display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+        .status-REQUESTED { background: #fff3cd; color: #856404; }
+        .status-ACCEPTED { background: #cce5ff; color: #004085; }
+        .status-COMPLETED { background: #d4edda; color: #155724; }
+        .stats-box { background: #e8f0fe; padding: 15px; border-radius: 8px; margin-bottom: 15px; text-align: center; }
+        .stats-value { font-size: 24px; font-weight: bold; color: #1a73e8; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>🚖 RideShare Pro</h2>
+
+    <div id="authSection">
+        <select id="roleSelect">
+            <option value="ROLE_USER">Passenger</option>
+            <option value="ROLE_DRIVER">Driver</option>
+        </select>
+        <input type="text" id="username" placeholder="Username">
+        <input type="password" id="password" placeholder="Password">
+        <button onclick="login()">Login</button>
+        <button class="secondary" onclick="register()">Register New User</button>
+    </div>
+
+    <div id="dashboardSection" class="hidden">
+        <div id="userInfo" style="text-align: center; margin-bottom: 20px; color: #555;"></div>
+
+        <div id="userControls" class="hidden">
+            <div class="stats-box">
+                <div>Enter Ride Details</div>
+            </div>
+            <input type="text" id="pickup" placeholder="Pickup Location (e.g. College)">
+            <input type="text" id="drop" placeholder="Drop Location (e.g. Mall)">
+            <div style="display: flex; gap: 10px;">
+                <input type="number" id="fare" placeholder="Fare ($)" value="150">
+                <input type="number" id="distance" placeholder="Dist (km)" value="5">
+            </div>
+            <button onclick="createRide()">Request Ride</button>
+
+            <h3 style="margin-top: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px;">My History</h3>
+            <div id="userRidesList"></div>
+        </div>
+
+        <div id="driverControls" class="hidden">
+            <div class="stats-box">
+                <div>My Total Earnings</div>
+                <div class="stats-value" id="driverEarnings">$0.00</div>
+                <button onclick="loadDriverEarnings()" style="margin-top:5px; padding: 5px; font-size: 12px; width: auto;">Refresh Earnings</button>
+            </div>
+
+            <h3 style="border-bottom: 1px solid #eee; padding-bottom: 10px;">Available Rides</h3>
+            <button onclick="loadDriverRequests()" class="secondary">Refresh List</button>
+            <div id="driverRidesList" style="margin-top: 10px;"></div>
+        </div>
+
+        <button class="secondary" onclick="logout()" style="margin-top: 20px;">Logout</button>
+    </div>
+</div>
+
+<script>
+    const API_URL = "http://localhost:8081/api";
+    let token = localStorage.getItem("token");
+    let currentUserRole = "";
+    let currentUsername = "";
+    let currentUserId = ""; // NEW
+
+    if(token) {
+        currentUserId = localStorage.getItem("userId"); // Load ID
+        showDashboard();
+    }
+
+    async function register() {
+        const username = document.getElementById("username").value;
+        const password = document.getElementById("password").value;
+        const role = document.getElementById("roleSelect").value;
+
+        const response = await fetch(`${API_URL}/auth/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password, role })
+        });
+
+        if(response.ok) {
+            alert("Registered! Now Login.");
+        } else {
+            alert("Failed. Try different username.");
+        }
+    }
+
+    async function login() {
+        const username = document.getElementById("username").value;
+        const password = document.getElementById("password").value;
+
+        const response = await fetch(`${API_URL}/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password })
+        });
+
+        const data = await response.json();
+        if(response.ok) {
+            token = data.token;
+            currentUserId = data.userId; // GET ID FROM BACKEND
+            localStorage.setItem("token", token);
+            localStorage.setItem("userId", currentUserId); // SAVE IT
+            showDashboard();
+        } else {
+            alert("Login Failed");
+        }
+    }
+
+    function showDashboard() {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        currentUserRole = payload.role;
+        currentUsername = payload.sub;
+
+        document.getElementById("authSection").classList.add("hidden");
+        document.getElementById("dashboardSection").classList.remove("hidden");
+        document.getElementById("userInfo").innerText = `👤 ${currentUsername} | ${currentUserRole.replace('ROLE_', '')}`;
+
+        if(currentUserRole === "ROLE_USER") {
+            document.getElementById("userControls").classList.remove("hidden");
+            loadUserRides();
+        } else {
+            document.getElementById("driverControls").classList.remove("hidden");
+            loadDriverRequests();
+            loadDriverEarnings(); // Now this will work!
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem("token");
+        localStorage.removeItem("userId");
+        location.reload();
+    }
+
+    // --- USER ---
+    async function createRide() {
+        const pickup = document.getElementById("pickup").value;
+        const drop = document.getElementById("drop").value;
+        const fare = document.getElementById("fare").value;
+        const distance = document.getElementById("distance").value;
+
+        const response = await fetch(`${API_URL}/v1/rides`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+            body: JSON.stringify({
+                pickupLocation: pickup,
+                dropLocation: drop,
+                fare: parseFloat(fare),
+                distanceKm: parseFloat(distance)
+            })
+        });
+
+        if(response.ok) {
+            alert("Ride Requested!");
+            loadUserRides();
+        }
+    }
+
+    async function loadUserRides() {
+        const response = await fetch(`${API_URL}/v1/rides/sort?order=desc`, {
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+        const rides = await response.json();
+        const list = document.getElementById("userRidesList");
+        list.innerHTML = rides.map(ride => `
+            <div class="ride-card">
+                <div style="display:flex; justify-content:space-between;">
+                    <strong>${ride.pickupLocation} ➝ ${ride.dropLocation}</strong>
+                    <span class="status-badge status-${ride.status}">${ride.status}</span>
+                </div>
+                <div style="font-size:12px; color:#666; margin-top:5px;">
+                    Fare: $${ride.fare} | Dist: ${ride.distanceKm}km
+                </div>
+            </div>
+        `).join('');
+    }
+
+    // --- DRIVER ---
+    async function loadDriverRequests() {
+        const response = await fetch(`${API_URL}/v1/rides/filter-status?status=REQUESTED&search=`, {
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+        const rides = await response.json();
+        const list = document.getElementById("driverRidesList");
+
+        if(rides.length === 0) { list.innerHTML = "<p>No pending rides.</p>"; return; }
+
+        list.innerHTML = rides.map(ride => `
+            <div class="ride-card">
+                <div>From: <b>${ride.pickupLocation}</b></div>
+                <div>To: <b>${ride.dropLocation}</b></div>
+                <div style="margin:5px 0;">💰 Fare: $${ride.fare} | 📏 ${ride.distanceKm}km</div>
+                <button class="action-btn" onclick="acceptRide('${ride.id}')">Accept Ride</button>
+            </div>
+        `).join('');
+    }
+
+    async function acceptRide(rideId) {
+        await fetch(`${API_URL}/v1/driver/rides/${rideId}/accept`, {
+            method: "POST", headers: { "Authorization": `Bearer ${token}` }
+        });
+        await fetch(`${API_URL}/v1/rides/${rideId}/complete`, {
+            method: "POST", headers: { "Authorization": `Bearer ${token}` }
+        });
+        alert("Ride Accepted & Completed!");
+        loadDriverRequests();
+        loadDriverEarnings();
+    }
+
+    async function loadDriverEarnings() {
+        if(!currentUserId) return; // Safety check
+
+        const response = await fetch(`${API_URL}/v1/analytics/driver/${currentUserId}/summary`, {
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+
+        if(response.ok) {
+            const data = await response.json();
+            // Data returns null if no rides, so check that
+            const earnings = data ? data.totalEarnings : 0;
+            document.getElementById("driverEarnings").innerText = "$" + (earnings || 0).toFixed(2);
+        } else {
+            document.getElementById("driverEarnings").innerText = "Error";
+        }
+    }
+</script>
+
+</body>
+</html>
